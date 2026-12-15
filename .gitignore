@@ -1,0 +1,21 @@
+# Build output and IDE files
+.gradle/
+.kotlin/
+build/
+*.iml
+.idea/
+local.properties
+.DS_Store
+
+# Built APKs: downloads live on GitHub Releases, not in git
+*.apk
+*.aab
+
+# Signing keys must never be committed (they go in GitHub secrets)
+keystore/
+*.keystore
+*.jks
+
+# Leftover copies of the Stitch export (the originals are in docs/design/)
+doodlemove_design_system 2.md
+stitch_coloring_book_fitness_app*.zip
