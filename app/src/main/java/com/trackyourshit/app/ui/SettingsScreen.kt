@@ -148,6 +148,9 @@ fun SettingsScreen(onPlan: () -> Unit) {
                 }
             }
 
+            // ---------- Photo recognition ----------
+            PhotoAiCard()
+
             // ---------- Backup ----------
             PlayCard {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -188,5 +191,49 @@ fun SettingsScreen(onPlan: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { confirmImport = null }) { Text("Cancel") } },
         )
+    }
+}
+
+/** Gemini key + model for "snap a photo of your food". The key stays on the phone and out of backups. */
+@Composable
+private fun PhotoAiCard() {
+    val ctx = LocalContext.current
+    val prefs = Graph.prefs
+    val savedKey by prefs.geminiKey.collectAsState()
+    val savedModel by prefs.geminiModel.collectAsState()
+    var key by remember(savedKey) { mutableStateOf(savedKey) }
+    var model by remember(savedModel) { mutableStateOf(savedModel) }
+    var show by remember { mutableStateOf(false) }
+    PlayCard(tint = LocalFun.current.blue) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            CardTitle("Food photos", Doodle.Bowl)
+            Text(
+                "Snap your plate and Google's Gemini names each food and guesses the grams. It needs your own free " +
+                    "API key: go to aistudio.google.com, sign in, tap \"Get API key\", create one and paste it here.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(
+                key, { key = it.trim() }, label = { Text("Gemini API key") }, singleLine = true,
+                visualTransformation = if (show) androidx.compose.ui.text.input.VisualTransformation.None
+                    else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                trailingIcon = { TextButton(onClick = { show = !show }) { Text(if (show) "Hide" else "Show") } },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(model, { model = it.trim() }, label = { Text("Model") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text(
+                "Only the photo (and any note you add) goes to Google; on the free tier Google may use it to improve " +
+                    "its products. Your key stays on this phone and is left out of Export files.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = key != savedKey || model != savedModel, onClick = {
+                    prefs.setGemini(key, model)
+                    Toast.makeText(ctx, if (key.isBlank()) "Photo recognition off" else "Saved", Toast.LENGTH_SHORT).show()
+                }) { Text("Save") }
+                if (model != DEFAULT_GEMINI_MODEL) {
+                    OutlinedButton(onClick = { model = DEFAULT_GEMINI_MODEL }) { Text("Default model") }
+                }
+            }
+        }
     }
 }

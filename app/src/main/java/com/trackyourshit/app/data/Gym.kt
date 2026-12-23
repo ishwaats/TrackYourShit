@@ -27,6 +27,45 @@ data class WorkoutSet(
 fun WorkoutSet.est1RM(): Double = if (reps <= 1) weightKg else weightKg * (1 + reps / 30.0)
 fun WorkoutSet.volume(): Double = weightKg * reps
 
+/**
+ * One cardio session. [kcal] is what it burned on top of resting (so it never double-counts the burn
+ * you'd have had anyway), worked out from the activity's MET value and your weight, or typed in.
+ */
+@Entity(tableName = "cardio", indices = [Index("day")])
+data class CardioSession(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val day: Long,
+    val activity: String,
+    val minutes: Double,
+    val distanceKm: Double? = null,
+    val kcal: Double,
+    val note: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+object CardioActivities {
+    data class Activity(val name: String, val detail: String, val met: Double)
+
+    /** MET values from the 2011 Compendium of Physical Activities. The plan's suggestions come first. */
+    val all: List<Activity> = Plan.CARDIO.map { Activity(it.name, it.detail, it.met) } + listOf(
+        Activity("Walk", "normal pace, about 4.5 km/h", 3.5),
+        Activity("Run", "about 10 km/h", 9.8),
+        Activity("Cycling outdoors", "about 20 km/h", 8.0),
+        Activity("Rowing machine", "moderate effort", 7.0),
+        Activity("HIIT / circuit", "hard intervals", 8.0),
+        Activity("Hiking", "trail, some climbing", 6.0),
+        Activity("Badminton", "social game", 5.5),
+        Activity("Football", "casual game", 7.0),
+        Activity("Cricket", "batting and bowling", 4.8),
+        Activity("Yoga", "hatha, gentle", 2.5),
+    )
+
+    fun byName(name: String) = all.firstOrNull { it.name.equals(name, ignoreCase = true) }
+
+    /** kcal above resting for [minutes] of [met] at [kg] (MET − 1, since resting burn is already counted). */
+    fun kcal(met: Double, minutes: Double, kg: Double) = minutes * (met - 1).coerceAtLeast(0.0) * 3.5 * kg / 200
+}
+
 data class DayExercise(val day: Long, val exerciseId: Long)
 data class ExerciseBest(val exerciseId: Long, val best: Double)
 
@@ -67,7 +106,25 @@ interface GymDao {
     )
     fun bestsBefore(day: Long): Flow<List<ExerciseBest>>
 
-    @Query("SELECT COUNT(DISTINCT day) FROM workout_sets WHERE day BETWEEN :from AND :to") fun workoutDays(from: Long, to: Long): Flow<Int>
+    /** Days with any training (lifting or cardio). */
+    @Query(
+        """SELECT COUNT(*) FROM (SELECT day FROM workout_sets WHERE day BETWEEN :from AND :to
+           UNION SELECT day FROM cardio WHERE day BETWEEN :from AND :to)"""
+    )
+    fun workoutDays(from: Long, to: Long): Flow<Int>
+
+    @Query("SELECT * FROM workout_sets WHERE day BETWEEN :from AND :to") fun setsBetween(from: Long, to: Long): Flow<List<WorkoutSet>>
+
+    @Insert suspend fun insertCardio(c: CardioSession): Long
+    @Insert suspend fun insertCardios(c: List<CardioSession>)
+    @Update suspend fun updateCardio(c: CardioSession)
+    @Delete suspend fun deleteCardio(c: CardioSession)
+    @Query("SELECT * FROM cardio WHERE day = :day ORDER BY createdAt") fun cardioForDay(day: Long): Flow<List<CardioSession>>
+    @Query("SELECT * FROM cardio WHERE day BETWEEN :from AND :to ORDER BY day") fun cardioBetween(from: Long, to: Long): Flow<List<CardioSession>>
+    @Query("SELECT * FROM cardio WHERE activity = :activity ORDER BY day DESC, createdAt DESC LIMIT 1")
+    suspend fun lastCardio(activity: String): CardioSession?
+    @Query("SELECT * FROM cardio") suspend fun allCardio(): List<CardioSession>
+    @Query("DELETE FROM cardio") suspend fun clearCardio()
 
     @Query("SELECT * FROM exercises") suspend fun allExercises(): List<Exercise>
     @Query("SELECT * FROM workout_sets") suspend fun allSets(): List<WorkoutSet>

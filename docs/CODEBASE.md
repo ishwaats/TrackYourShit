@@ -62,6 +62,13 @@ Every feature works this way: **screen → (maybe some logic in `data/`) → DAO
 | `log` (`LogEntry`) | `data/Model.kt` | Diary lines: day, meal (0–3), name, grams, and nutrients **for that amount**. |
 | `weights` (`WeightEntry`) | `data/Model.kt` | One body weight per day. |
 | `exercises`, `workout_sets` | `data/Gym.kt` | Gym exercises and logged sets (weight × reps). |
+| `cardio` (`CardioSession`) | `data/Gym.kt` | Cardio sessions: activity, minutes, distance, calories above resting. Activities + MET values are in `CardioActivities`. |
+
+Logic that isn't a table:
+
+- `data/Expenditure.kt`: the smart-burn maths (weight trend, learned burn, weekly step). Pure Kotlin, tested in `ExpenditureTest`.
+- `data/SmartBurn.kt`: loads the data for it and applies a weekly check-in. UI in `ui/SmartBurnUi.kt`.
+- `data/FoodVision.kt`: food photos → Gemini → diary items, preferring your own foods. Tested in `FoodVisionTest`.
 
 Settings that aren't tables (calorie goals, your profile for the plan, theme choice) live in
 `data/Prefs.kt`, stored with Android's SharedPreferences.

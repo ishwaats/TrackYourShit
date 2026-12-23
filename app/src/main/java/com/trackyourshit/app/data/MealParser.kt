@@ -13,6 +13,8 @@ data class ParsedItem(
     val portion: String,
     /** True when no amount was given and the usual portion was assumed. */
     val assumed: Boolean,
+    /** Came from a food photo rather than typed words. */
+    val fromPhoto: Boolean = false,
 ) {
     val n: Nutrients get() = food?.per100?.forGrams(grams) ?: Nutrients()
 }

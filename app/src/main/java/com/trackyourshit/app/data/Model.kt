@@ -40,6 +40,8 @@ object FoodSource {
     const val RECIPE = "recipe"
     /** Home-style Indian dishes from the built-in food book. */
     const val DISH = "dish"
+    /** A one-off estimate from a photo; never stored in the foods table. */
+    const val AI = "ai"
 }
 
 @Entity(tableName = "foods", indices = [Index("barcode"), Index("name")])
@@ -99,5 +101,7 @@ data class DayTotal(
     val day: Long,
     @Embedded val n: Nutrients,
 )
+
+data class DayKcal(val day: Long, val kcal: Double)
 
 val MEALS = listOf("Breakfast", "Lunch", "Dinner", "Snacks")

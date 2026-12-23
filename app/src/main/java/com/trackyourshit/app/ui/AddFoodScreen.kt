@@ -179,7 +179,7 @@ fun AddFoodScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text("Just tell me what you ate", style = MaterialTheme.typography.titleSmall, maxLines = 1,
                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    Text("Type it like you'd say it", style = MaterialTheme.typography.bodySmall,
+                                    Text("Type it like you'd say it, or snap a photo", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                 }
                             }

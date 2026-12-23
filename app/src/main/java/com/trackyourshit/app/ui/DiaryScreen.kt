@@ -52,6 +52,12 @@ fun DiaryScreen(
     val streak = streakOf(byDay, goals.kcal, profile.maintenanceKcal)
     val mealsDone = MEALS.indices.count { m -> entries.any { it.meal == m } }
 
+    // Weekly smart-burn check-in (only on today's page, once a week, when there's enough data).
+    val smart by Graph.prefs.smartBurn.collectAsState()
+    val lastCheckin by Graph.prefs.lastCheckin.collectAsState()
+    val checkInDue = smart && profile.maintenanceKcal > 0 && day == t0 && t0 - lastCheckin >= SmartBurn.CHECKIN_DAYS
+    val snap = if (checkInDue) rememberSmartBurn(weights.size, weights.firstOrNull(), totals.size) else null
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
@@ -78,6 +84,9 @@ fun DiaryScreen(
                 }
             }
             item { StickerRow(day, weekStart, byDay, goals.kcal, profile.maintenanceKcal, onDayChange) }
+            if (snap != null && snap.estimate.status != Expenditure.Status.NEEDS_DATA) {
+                item(key = "checkin") { CheckInCard(snap, onDone = {}) }
+            }
             item { SummaryCard(dayTotal, goals, profile, kg, onPlan) }
             item {
                 PlayButton(

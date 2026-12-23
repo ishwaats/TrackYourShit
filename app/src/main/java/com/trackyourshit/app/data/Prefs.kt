@@ -26,6 +26,8 @@ data class Profile(
     val maintenanceKcal: Double = 0.0,
 )
 
+const val DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+
 class Prefs(ctx: Context) {
     private val sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -40,6 +42,35 @@ class Prefs(ctx: Context) {
     /** Index into the colour palettes (Crayon, Bubblegum, Jungle). */
     private val _palette = MutableStateFlow(sp.getInt("theme_palette", 0))
     val palette: StateFlow<Int> = _palette
+
+    /** Learn the real burn from weigh-ins + diary and offer a weekly target update (MacroFactor-style). */
+    private val _smartBurn = MutableStateFlow(sp.getBoolean("smart_burn", true))
+    val smartBurn: StateFlow<Boolean> = _smartBurn
+    fun setSmartBurn(on: Boolean) { sp.edit().putBoolean("smart_burn", on).apply(); _smartBurn.value = on }
+
+    /** Epoch day of the last weekly check-in (applied or skipped); 0 = never. */
+    private val _lastCheckin = MutableStateFlow(sp.getLong("last_checkin", 0L))
+    val lastCheckin: StateFlow<Long> = _lastCheckin
+    fun setLastCheckin(day: Long) { sp.edit().putLong("last_checkin", day).apply(); _lastCheckin.value = day }
+
+    /** Weekly gym goals for the progress bars. */
+    private val _workoutGoal = MutableStateFlow(sp.getInt("goal_workouts", 4))
+    val workoutGoal: StateFlow<Int> = _workoutGoal
+    private val _cardioGoal = MutableStateFlow(sp.getInt("goal_cardio_min", 150))
+    val cardioGoal: StateFlow<Int> = _cardioGoal
+    fun setWorkoutGoal(n: Int) { sp.edit().putInt("goal_workouts", n).apply(); _workoutGoal.value = n }
+    fun setCardioGoal(min: Int) { sp.edit().putInt("goal_cardio_min", min).apply(); _cardioGoal.value = min }
+
+    /** Photo recognition: the user's own Gemini API key (never exported in backups) and model id. */
+    private val _geminiKey = MutableStateFlow(sp.getString("gemini_key", "") ?: "")
+    val geminiKey: StateFlow<String> = _geminiKey
+    private val _geminiModel = MutableStateFlow(sp.getString("gemini_model", null) ?: DEFAULT_GEMINI_MODEL)
+    val geminiModel: StateFlow<String> = _geminiModel
+    fun setGemini(key: String, model: String) {
+        val m = model.trim().ifBlank { DEFAULT_GEMINI_MODEL }
+        sp.edit().putString("gemini_key", key.trim()).putString("gemini_model", m).apply()
+        _geminiKey.value = key.trim(); _geminiModel.value = m
+    }
 
     fun setThemeMode(m: Int) { sp.edit().putInt("theme_mode", m).apply(); _themeMode.value = m }
     fun setPalette(p: Int) { sp.edit().putInt("theme_palette", p).apply(); _palette.value = p }
