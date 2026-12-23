@@ -71,6 +71,9 @@ interface LogDao {
     )
     fun totals(from: Long, to: Long): Flow<List<DayTotal>>
 
+    @Query("SELECT day, SUM(kcal) AS kcal FROM log WHERE day BETWEEN :from AND :to GROUP BY day")
+    suspend fun kcalByDay(from: Long, to: Long): List<DayKcal>
+
     @Query("SELECT * FROM log") suspend fun all(): List<LogEntry>
     @Query("DELETE FROM log") suspend fun clear()
 }
@@ -86,8 +89,8 @@ interface WeightDao {
 }
 
 @Database(
-    entities = [Food::class, RecipeItem::class, LogEntry::class, WeightEntry::class, Exercise::class, WorkoutSet::class],
-    version = 3,
+    entities = [Food::class, RecipeItem::class, LogEntry::class, WeightEntry::class, Exercise::class, WorkoutSet::class, CardioSession::class],
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -99,8 +102,16 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         fun build(ctx: Context) =
             Room.databaseBuilder(ctx.applicationContext, AppDatabase::class.java, "trackyourshit.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
+
+        /** v4 adds cardio sessions to the gym log. */
+        val MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE IF NOT EXISTS `cardio` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `day` INTEGER NOT NULL, `activity` TEXT NOT NULL, `minutes` REAL NOT NULL, `distanceKm` REAL, `kcal` REAL NOT NULL, `note` TEXT, `createdAt` INTEGER NOT NULL)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_cardio_day` ON `cardio` (`day`)")
+            }
+        }
 
         /** v3 lets foods have other names and a per-piece weight, for the meal describer. */
         val MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {

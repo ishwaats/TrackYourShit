@@ -30,6 +30,7 @@ fun ProgressScreen() {
     val weights by remember { db.weights().all() }.collectAsState(initial = emptyList())
     val goals by Graph.prefs.goals.collectAsState()
     var kg by remember { mutableStateOf("") }
+    val snap = rememberSmartBurn(weights, totals)
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -41,6 +42,7 @@ fun ProgressScreen() {
             contentPadding = PaddingValues(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item { SmartBurnCard(snap) }
             // ---- Weight ----
             item {
                 PlayCard {
@@ -56,16 +58,17 @@ fun ProgressScreen() {
                         }
                         val recent = weights.filter { it.day >= t - 89 }.sortedBy { it.day }
                         if (recent.size >= 2) {
-                            WeightChart(recent)
-                            val avg = movingAvg(recent)
+                            WeightChart(recent, weights)
+                            // Trend from all weigh-ins so it is already settled at the chart's left edge.
+                            val avg = Expenditure.trend(weights)
                             val last = avg.last().second
-                            val weekAgo = avg.lastOrNull { it.first <= recent.last().day - 7 }?.second
+                            val weekAgo = avg.lastOrNull { it.first <= avg.last().first - 7 }?.second
                             Text(
-                                "7-day average ${last.f1()} kg" +
+                                "Trend weight ${last.f1()} kg" +
                                     (weekAgo?.let { " · ${if (last - it >= 0) "+" else ""}${(last - it).f1()} kg vs last week" } ?: ""),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
-                            Text("Dots = daily weigh-ins, line = 7-day average (daily water swings smoothed out).",
+                            Text("Dots = daily weigh-ins, line = trend weight (water swings smoothed out, gaps filled in).",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
                             Text("Weigh in daily, same time (morning, after the loo) for the cleanest trend.",
@@ -123,17 +126,11 @@ fun ProgressScreen() {
     }
 }
 
-private fun movingAvg(points: List<WeightEntry>): List<Pair<Long, Double>> =
-    points.map { w ->
-        val window = points.filter { it.day in (w.day - 6)..w.day }
-        w.day to window.map { it.kg }.average()
-    }
-
 @Composable
-private fun WeightChart(points: List<WeightEntry>) {
+private fun WeightChart(points: List<WeightEntry>, all: List<WeightEntry>) {
     val line = MaterialTheme.colorScheme.primary
     val dot = MaterialTheme.colorScheme.outline
-    val avg = movingAvg(points)
+    val avg = Expenditure.trend(all).filter { it.first >= points.first().day }
     val minY = points.minOf { it.kg } - 0.5
     val maxY = points.maxOf { it.kg } + 0.5
     val minX = points.first().day

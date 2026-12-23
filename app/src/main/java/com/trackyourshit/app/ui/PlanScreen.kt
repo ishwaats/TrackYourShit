@@ -55,7 +55,13 @@ fun PlanScreen(onBack: () -> Unit) {
     val a = age.num()?.toInt()?.takeIf { it in 12..100 }
     val h = height.num()?.takeIf { it in 100.0..250.0 }
     val draft = if (a != null && h != null) Profile(male, a, h, activity, goalKg, pace) else null
-    val plan = if (draft != null && kg != null) Plan.compute(draft, kg) else null
+    val smart by prefs.smartBurn.collectAsState()
+    var snap by remember { mutableStateOf<SmartBurn.Snapshot?>(null) }
+    LaunchedEffect(draft, weights) { snap = draft?.let { SmartBurn.load(today(), it) } }
+    // Once there's enough data, the learned burn replaces the formula.
+    val learned = snap?.estimate?.takeIf { smart && it.status != Expenditure.Status.NEEDS_DATA }?.kcal
+    val plan = if (draft != null && kg != null) Plan.compute(draft, kg, learned) else null
+    val gaining = goalKg != null && kg != null && goalKg > kg
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -87,10 +93,13 @@ fun PlanScreen(onBack: () -> Unit) {
                     }
                     Text("A normal day, not counting workouts", style = MaterialTheme.typography.labelLarge)
                     ChipRow(ACTIVITY, activity) { activity = it }
-                    Text("Lose per week", style = MaterialTheme.typography.labelLarge)
-                    ChipRow(PACES, pace) { pace = it }
+                    Text(if (gaining) "Gain per week" else "Lose per week", style = MaterialTheme.typography.labelLarge)
+                    ChipRow(if (gaining) PACES.filter { it.first <= Plan.MAX_GAIN_PACE } else PACES, pace) { pace = it }
                     Text(
-                        when (pace) {
+                        if (gaining) when {
+                            pace <= 0.25 -> "Lean gain: mostly muscle if you lift."
+                            else -> "Faster gain: more of it will be fat. Lifting hard matters."
+                        } else when (pace) {
                             0.25 -> "Gentle: easy to stick to, keeps the most muscle."
                             0.5 -> "Steady: the usual sweet spot."
                             0.75 -> "Brisk: noticeable hunger. Keep protein high."
@@ -104,11 +113,12 @@ fun PlanScreen(onBack: () -> Unit) {
             if (plan == null || kg == null || draft == null) {
                 Text("Fill in weight, age and height to see your numbers.", style = MaterialTheme.typography.bodyMedium)
             } else {
-                PlanResult(plan, kg, draft)
+                PlanResult(plan, kg, draft, learned != null)
                 PlayButton(
                     "Set my plan",
                     onClick = {
                         scope.launch {
+                            prefs.setLastCheckin(today())
                             prefs.saveProfile(draft.copy(maintenanceKcal = plan.maintenance))
                             prefs.saveGoals(goals.copy(kcal = plan.target, protein = plan.protein, carbs = plan.carbs, fat = plan.fat))
                             if (latest == null || latest.kg != kg) Graph.db.weights().upsert(WeightEntry(today(), kg))
@@ -118,11 +128,13 @@ fun PlanScreen(onBack: () -> Unit) {
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                CardioCard(plan, kg, draft)
+                SmartBurnCard(snap)
+                if (!gaining) CardioCard(plan, kg, draft)
             }
             Text(
-                "Maintenance uses the Mifflin–St Jeor formula, which is an estimate. After 2–3 weeks of honest logging, " +
-                    "the Progress tab shows your real weekly trend. If you lose slower or faster than planned, adjust from there.",
+                "It starts from the Mifflin–St Jeor formula, which can be a few hundred calories off for any one person. " +
+                    "With smart burn on, it then learns your real burn from your weigh-ins and diary, and the Diary " +
+                    "offers a weekly check-in to update your target.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -142,7 +154,7 @@ private fun ChipRow(options: List<Pair<Double, String>>, selected: Double, onSel
 }
 
 @Composable
-private fun PlanResult(plan: Plan.Result, kg: Double, profile: Profile) {
+private fun PlanResult(plan: Plan.Result, kg: Double, profile: Profile, learned: Boolean) {
     val fc = LocalFun.current
     PlayCard(tint = fc.green) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -152,8 +164,9 @@ private fun PlanResult(plan: Plan.Result, kg: Double, profile: Profile) {
                 Text(" kcal a day", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 8.dp))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Fact("You burn", "${plan.maintenance.f0()}", "kcal/day", Modifier.weight(1f))
-                Fact("Deficit", "${plan.deficit.f0()}", "kcal/day", Modifier.weight(1f))
+                Fact(if (learned) "You burn (learned)" else "You burn", "${plan.maintenance.f0()}", "kcal/day", Modifier.weight(1f))
+                if (plan.deficit < 0) Fact("Surplus", "${(-plan.deficit).f0()}", "kcal/day", Modifier.weight(1f))
+                else Fact("Deficit", "${plan.deficit.f0()}", "kcal/day", Modifier.weight(1f))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Fact("Protein", plan.protein.f0(), "g", Modifier.weight(1f), fc.protein)
@@ -164,11 +177,11 @@ private fun PlanResult(plan: Plan.Result, kg: Double, profile: Profile) {
             val goalKg = profile.goalWeightKg
             when {
                 goalKg == null -> Text("Add a goal weight to plan a deficit. For now this is your maintenance.", style = MaterialTheme.typography.bodyMedium)
-                goalKg >= kg -> Text("Your goal isn't below your current weight, so this is maintenance.", style = MaterialTheme.typography.bodyMedium)
+                goalKg == kg -> Text("You're at your goal, so this is maintenance.", style = MaterialTheme.typography.bodyMedium)
                 weeks != null -> {
                     val date = LocalDate.now().plusDays(ceil(weeks * 7).toLong())
                     Text(
-                        "${(kg - goalKg).f1()} kg to go. That's about ${ceil(weeks).toInt()} weeks, around " +
+                        "${kotlin.math.abs(kg - goalKg).f1()} kg to go. That's about ${ceil(weeks).toInt()} weeks, around " +
                             date.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.UK)) + ".",
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -182,7 +195,7 @@ private fun PlanResult(plan: Plan.Result, kg: Double, profile: Profile) {
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            Text("Protein is set at 1.8 g per kg of goal weight to keep muscle while you lose fat. Fat is 25% of calories and carbs fill the rest.",
+            Text("Protein is set at 1.8 g per kg (of goal weight when losing) to keep and build muscle. Fat is 25% of calories and carbs fill the rest.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -251,4 +264,3 @@ private fun CardioCard(plan: Plan.Result, kg: Double, profile: Profile) {
     }
 }
 
-private fun Double.f2(): String = String.format(Locale.US, "%.2f", this)

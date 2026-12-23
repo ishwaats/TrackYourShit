@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -62,12 +63,21 @@ fun GymScreen(day: Long, onDayChange: (Long) -> Unit, onOpenExercise: (Long) -> 
     val bests by remember(day) { gym.bestsBefore(day) }.collectAsState(initial = emptyList())
     val exercises by remember { gym.allExercisesIncludingArchived() }.collectAsState(initial = emptyList())
     val weekDays by remember(day) { gym.workoutDays(day - 6, day) }.collectAsState(initial = 0)
+    val cardio by remember(day) { gym.cardioForDay(day) }.collectAsState(initial = emptyList())
+    val weekCardio by remember(day) { gym.cardioBetween(day - 6, day) }.collectAsState(initial = emptyList())
+    val weekSets by remember(day) { gym.setsBetween(day - 6, day) }.collectAsState(initial = emptyList())
+    val workoutGoal by Graph.prefs.workoutGoal.collectAsState()
+    val cardioGoal by Graph.prefs.cardioGoal.collectAsState()
+    val latestKg by remember { Graph.db.weights().all() }.collectAsState(initial = emptyList())
 
     // Exercises picked for today that have no sets yet.
     var pending by rememberSaveable(day) { mutableStateOf(longArrayOf()) }
     var picking by remember { mutableStateOf(false) }
     var repeating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<WorkoutSet?>(null) }
+    var cardioEdit by remember { mutableStateOf<CardioSession?>(null) }
+    var addingCardio by remember { mutableStateOf(false) }
+    var editingGoals by remember { mutableStateOf(false) }
 
     val exMap = exercises.associateBy { it.id }
     val order = (sets.map { it.exerciseId } + pending.toList()).distinct().filter { it in exMap }
@@ -77,9 +87,12 @@ fun GymScreen(day: Long, onDayChange: (Long) -> Unit, onOpenExercise: (Long) -> 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = Color.Transparent,
-        topBar = { DayTopBar(day, onDayChange, "workout", summary = "Weight × reps, one set at a time.") },
+        topBar = { DayTopBar(day, onDayChange, "workout", summary = "Weight × reps, one set at a time. Cardio too.") },
         floatingActionButton = {
-            PlayButton("+ Exercise", onClick = { picking = true }, color = MaterialTheme.colorScheme.secondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                PlayButton("+ Cardio", onClick = { addingCardio = true }, color = LocalFun.current.orange)
+                PlayButton("+ Exercise", onClick = { picking = true }, color = MaterialTheme.colorScheme.secondary)
+            }
         },
     ) { p ->
         LazyColumn(
@@ -88,9 +101,14 @@ fun GymScreen(day: Long, onDayChange: (Long) -> Unit, onOpenExercise: (Long) -> 
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             item {
-                PlayCard(tape = true, tilt = -0.8f, seed = 0, fill = if (sets.isEmpty()) null else CrayonGreen) {
+                PlayCard(tape = true, tilt = -0.8f, seed = 0, fill = if (sets.isEmpty() && cardio.isEmpty()) null else CrayonGreen) {
                     Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 24.dp, bottom = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (sets.isEmpty()) {
+                        if (sets.isEmpty() && cardio.isNotEmpty()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Cardio day", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+                                Sticker("COLORED!", Color(0xFFFFFDF7), solid = true, tilt = 3f)
+                            }
+                        } else if (sets.isEmpty()) {
                             Text("Blank page so far", style = MaterialTheme.typography.headlineSmall)
                             Text("Add an exercise, or repeat a past workout and the weights from last time get filled in.",
                                 style = MaterialTheme.typography.bodySmall)
@@ -103,8 +121,9 @@ fun GymScreen(day: Long, onDayChange: (Long) -> Unit, onOpenExercise: (Long) -> 
                             }
                             Text("${vol.f0()} kg lifted in total", style = MonoMd)
                         }
-                        Text("Trained on $weekDays of the last 7 days", style = MonoSm,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (cardio.isNotEmpty()) {
+                            Text("${cardio.sumOf { it.minutes }.f0()} min cardio · ${cardio.sumOf { it.kcal }.f0()} kcal burned", style = MonoMd)
+                        }
                         Spacer(Modifier.height(4.dp))
                         PlayButton("Repeat a past workout", onClick = { repeating = true },
                             color = MaterialTheme.colorScheme.surfaceContainerLowest, contentColor = MaterialTheme.colorScheme.onSurface,
@@ -112,6 +131,17 @@ fun GymScreen(day: Long, onDayChange: (Long) -> Unit, onOpenExercise: (Long) -> 
                     }
                 }
             }
+            item {
+                WeekCard(
+                    trainingDays = weekDays, workoutGoal = workoutGoal,
+                    cardioMin = weekCardio.sumOf { it.minutes }, cardioGoal = cardioGoal,
+                    cardioKcal = weekCardio.sumOf { it.kcal },
+                    setsByMuscle = weekSets.groupBy { exMap[it.exerciseId]?.muscle?.ifBlank { "Other" } ?: "Other" }
+                        .mapValues { it.value.size },
+                    onEditGoals = { editingGoals = true },
+                )
+            }
+            items(cardio, key = { "c${it.id}" }) { c -> CardioCard(c, onClick = { cardioEdit = c }) }
             items(order, key = { it }) { exId ->
                 val ex = exMap.getValue(exId)
                 ExerciseCard(
@@ -141,6 +171,28 @@ fun GymScreen(day: Long, onDayChange: (Long) -> Unit, onOpenExercise: (Long) -> 
             onPick = { ids -> pending = (pending.toList() + ids).distinct().toLongArray(); repeating = false },
             onDismiss = { repeating = false },
         )
+    }
+    val kg = latestKg.firstOrNull()?.kg ?: 70.0
+    if (addingCardio) {
+        CardioDialog(
+            initial = null, day = day, kg = kg,
+            onSave = { c -> scope.launch { gym.insertCardio(c) }; addingCardio = false },
+            onDelete = null,
+            onDismiss = { addingCardio = false },
+        )
+    }
+    cardioEdit?.let { c ->
+        CardioDialog(
+            initial = c, day = day, kg = kg,
+            onSave = { scope.launch { gym.updateCardio(it) }; cardioEdit = null },
+            onDelete = { scope.launch { gym.deleteCardio(c) }; cardioEdit = null },
+            onDismiss = { cardioEdit = null },
+        )
+    }
+    if (editingGoals) {
+        GoalsDialog(workoutGoal, cardioGoal, onDismiss = { editingGoals = false }) { w, c ->
+            Graph.prefs.setWorkoutGoal(w); Graph.prefs.setCardioGoal(c); editingGoals = false
+        }
     }
     editing?.let { s ->
         SetEditDialog(
@@ -212,6 +264,18 @@ private fun ExerciseCard(
                 s.note?.takeIf { it.isNotBlank() }?.let {
                     Text("Note: $it", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 40.dp))
                 }
+            }
+            if (today.isNotEmpty() && last.isNotEmpty()) {
+                val vol = today.sumOf { it.volume() }
+                val lastVol = last.sumOf { it.volume() }
+                if (lastVol > 0) ProgressLine(
+                    "Volume vs last time", vol / lastVol,
+                    "${vol.f0()} / ${lastVol.f0()} kg", color,
+                )
+            }
+            if (today.isNotEmpty() && bestBefore != null && bestBefore > 0) {
+                val best = today.maxOf { it.est1RM() }
+                ProgressLine("Best set vs your record", best / bestBefore, "1RM ${best.f0()} / ${bestBefore.f0()} kg", color)
             }
             // Pre-fill from today's last set, else the first set from last time.
             val seed = today.lastOrNull() ?: last.firstOrNull()
@@ -399,4 +463,183 @@ fun TrendChart(points: List<Pair<Long, Double>>, color: Color, unit: String, mod
             }
         }
     }
+}
+
+/**
+ * A labelled progress bar. Past 100% the bar stays full and the label shows how far over
+ * ("112%"), because beating last time is the point.
+ */
+@Composable
+fun ProgressLine(label: String, fraction: Double, detail: String, color: Color) {
+    val pct = (fraction * 100).toInt()
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(detail, style = MonoSm, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+            if (pct >= 100) Sticker("$pct%", CrayonGreen, solid = true) else Text("$pct%", style = MonoSm)
+        }
+        PlayBar(fraction.toFloat(), if (pct >= 100) CrayonGreen else color, height = 12.dp)
+    }
+}
+
+/** This week at a glance: training days and cardio minutes against goals, and hard sets per muscle group. */
+@Composable
+private fun WeekCard(
+    trainingDays: Int,
+    workoutGoal: Int,
+    cardioMin: Double,
+    cardioGoal: Int,
+    cardioKcal: Double,
+    setsByMuscle: Map<String, Int>,
+    onEditGoals: () -> Unit,
+) {
+    val fc = LocalFun.current
+    PlayCard(seed = 2) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CardTitle("Last 7 days", Doodle.Chart) {
+                TextButton(onClick = onEditGoals) { Text("Goals") }
+            }
+            ProgressLine("Training days", trainingDays.toDouble() / workoutGoal.coerceAtLeast(1),
+                "$trainingDays / $workoutGoal", fc.blue)
+            ProgressLine("Cardio minutes", cardioMin / cardioGoal.coerceAtLeast(1),
+                "${cardioMin.f0()} / $cardioGoal min", fc.orange)
+            if (cardioKcal > 0) {
+                Text("Cardio burned about ${cardioKcal.f0()} kcal this week (≈ ${(cardioKcal / Plan.KCAL_PER_KG * 1000).f0()} g of fat).",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (setsByMuscle.isNotEmpty()) {
+                HorizontalDivider(color = fc.ink.copy(alpha = 0.3f))
+                Text("Sets per muscle (10+ a week builds muscle)", style = MaterialTheme.typography.titleSmall)
+                DefaultExercises.muscles.filter { it in setsByMuscle }.forEach { m ->
+                    val n = setsByMuscle.getValue(m)
+                    ProgressLine(m, n / 10.0, plural(n, "set"), muscleColor(m))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardioCard(c: CardioSession, onClick: () -> Unit) {
+    val fc = LocalFun.current
+    PlayCard(tint = fc.orange, onClick = onClick) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(52.dp).clip(MaterialTheme.shapes.extraSmall).background(fc.orange)
+                    .border(2.dp, fc.ink, MaterialTheme.shapes.extraSmall),
+                contentAlignment = Alignment.Center,
+            ) { OnCrayon { DoodleIcon(Doodle.Sun, size = 34.dp, colored = true) } }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                FitText(c.activity, MaterialTheme.typography.headlineSmall)
+                Text(
+                    "${c.minutes.clean()} min" + (c.distanceKm?.let { " · ${it.clean()} km" } ?: ""),
+                    style = MonoMd,
+                )
+                c.note?.takeIf { it.isNotBlank() }?.let { Text("Note: $it", style = MaterialTheme.typography.bodySmall) }
+            }
+            Sticker("${c.kcal.f0()} kcal", fc.orange, solid = true, tilt = -3f)
+        }
+    }
+}
+
+/** Add or edit a cardio session. Calories are worked out from the activity and your weight unless typed in. */
+@Composable
+private fun CardioDialog(
+    initial: CardioSession?,
+    day: Long,
+    kg: Double,
+    onSave: (CardioSession) -> Unit,
+    onDelete: (() -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    var activity by remember { mutableStateOf(initial?.activity ?: CardioActivities.all.first().name) }
+    var minutes by remember { mutableStateOf(initial?.minutes?.clean() ?: "") }
+    var km by remember { mutableStateOf(initial?.distanceKm?.clean() ?: "") }
+    var note by remember { mutableStateOf(initial?.note ?: "") }
+    val known = CardioActivities.byName(activity)
+    // Typed-in calories (from a watch or machine) win; start with the stored value when editing an "own" entry.
+    var ownKcal by remember { mutableStateOf(if (initial != null && known == null) initial.kcal.f0() else "") }
+    // New session: pre-fill minutes from the last time this activity was done.
+    LaunchedEffect(activity) {
+        if (initial == null && minutes.isBlank()) {
+            Graph.db.gym().lastCardio(activity)?.let { minutes = it.minutes.clean(); it.distanceKm?.let { d -> km = d.clean() } }
+        }
+    }
+    val m = minutes.num()?.takeIf { it > 0 }
+    val auto = if (known != null && m != null) CardioActivities.kcal(known.met, m, kg) else null
+    val kcal = ownKcal.num()?.takeIf { it >= 0 } ?: auto
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Log cardio" else "Edit cardio") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Known activity first so the picked chip is in view when editing.
+                    (listOfNotNull(known) + CardioActivities.all.filter { it != known }).forEach { a ->
+                        PlayChip(selected = activity == a.name, onClick = { activity = a.name; if (initial == null) minutes = "" }, label = { Text(a.name) })
+                    }
+                }
+                Text(known?.detail ?: "Your own activity", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumField("Time", minutes, { minutes = it }, Modifier.weight(1f), suffix = "min")
+                    NumField("Distance", km, { km = it }, Modifier.weight(1f), suffix = "km")
+                }
+                NumField(
+                    if (known == null) "Calories burned" else "Watch kcal (optional)",
+                    ownKcal, { ownKcal = it }, Modifier.fillMaxWidth(), suffix = "kcal",
+                )
+                Text(
+                    when {
+                        ownKcal.isNotBlank() && known != null -> "Using your number. Watches often count resting calories too, so they read high."
+                        auto != null -> "≈ ${auto.f0()} kcal on top of resting, at ${kg.f1()} kg."
+                        known == null -> "Not one of the listed activities, so type the calories in."
+                        else -> "Enter the time and it works out the calories from your weight."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(activity, { activity = it }, label = { Text("Activity (or type your own)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(note, { note = it }, label = { Text("Note (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = m != null && kcal != null && activity.isNotBlank(), onClick = {
+                val c = (initial ?: CardioSession(day = day, activity = "", minutes = 0.0, kcal = 0.0)).copy(
+                    activity = activity.trim(), minutes = m!!, distanceKm = km.num()?.takeIf { it > 0 },
+                    kcal = kcal!!, note = note.trim().ifBlank { null },
+                )
+                onSave(c)
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                onDelete?.let { TextButton(onClick = it) { Text("Delete", color = MaterialTheme.colorScheme.error) } }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun GoalsDialog(workouts: Int, cardioMin: Int, onDismiss: () -> Unit, onSave: (Int, Int) -> Unit) {
+    var w by remember { mutableStateOf(workouts.toString()) }
+    var c by remember { mutableStateOf(cardioMin.toString()) }
+    val wv = w.toIntOrNull()?.takeIf { it in 1..7 }
+    val cv = c.toIntOrNull()?.takeIf { it in 0..2000 }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Weekly goals") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField("Training days a week", w, { w = it.filter(Char::isDigit) }, Modifier.fillMaxWidth())
+                NumField("Cardio minutes a week", c, { c = it.filter(Char::isDigit) }, Modifier.fillMaxWidth(), suffix = "min")
+                Text("The WHO suggests at least 150 minutes of moderate cardio a week.", style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(enabled = wv != null && cv != null, onClick = { onSave(wv!!, cv!!) }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

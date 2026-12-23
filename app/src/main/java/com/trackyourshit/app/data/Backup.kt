@@ -26,7 +26,7 @@ object Backup {
     suspend fun export(ctx: Context, uri: Uri) = withContext(Dispatchers.IO) {
         val db = Graph.db
         val root = JSONObject()
-        root.put("app", "TrackYourShit"); root.put("version", 2); root.put("exportedAt", System.currentTimeMillis())
+        root.put("app", "TrackYourShit"); root.put("version", 3); root.put("exportedAt", System.currentTimeMillis())
         val g = Graph.prefs.goals.value
         root.put("goals", Nutrients(g.kcal, g.protein, g.carbs, g.fat, g.fiber, g.sugar, g.sodiumMg).json(JSONObject()))
         val p = Graph.prefs.profile.value
@@ -73,6 +73,13 @@ object Backup {
                     .put("createdAt", it.createdAt))
             }
         })
+        root.put("cardio", JSONArray().apply {
+            db.gym().allCardio().forEach {
+                put(JSONObject().put("id", it.id).put("day", it.day).put("activity", it.activity).put("minutes", it.minutes)
+                    .put("distanceKm", it.distanceKm ?: JSONObject.NULL).put("kcal", it.kcal)
+                    .put("note", it.note ?: JSONObject.NULL).put("createdAt", it.createdAt))
+            }
+        })
         ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(root.toString(1).toByteArray()) }
     }
 
@@ -117,8 +124,18 @@ object Backup {
             )
         }
 
+        // Cardio exists from backup version 3.
+        val cardio = root.optJSONArray("cardio")?.objs()?.map {
+            CardioSession(
+                id = it.getLong("id"), day = it.getLong("day"), activity = it.getString("activity"),
+                minutes = it.getDouble("minutes"), distanceKm = it.optD("distanceKm"), kcal = it.getDouble("kcal"),
+                note = it.optS("note"), createdAt = it.optLong("createdAt"),
+            )
+        }
+
         val db = Graph.db
         db.withTransaction {
+            if (cardio != null) { db.gym().clearCardio(); db.gym().insertCardios(cardio) }
             if (exercises != null && sets != null) {
                 db.gym().clearSets(); db.gym().clearExercises()
                 db.gym().insertExercises(exercises); db.gym().insertSets(sets)
@@ -137,6 +154,6 @@ object Backup {
             ))
         }
         "Restored ${foods.size} foods, ${log.size} diary entries, ${weights.size} weigh-ins" +
-            (sets?.let { ", ${it.size} gym sets" } ?: "")
+            (sets?.let { ", ${it.size} gym sets" } ?: "") + (cardio?.let { ", ${it.size} cardio sessions" } ?: "")
     }
 }
